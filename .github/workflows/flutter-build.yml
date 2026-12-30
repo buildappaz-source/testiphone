@@ -1,0 +1,95 @@
+name: Flutter CrossPlatform Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Build target (android-debug-apk, android-release-apk, android-aab, ios-ipa, all)'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - android-debug-apk
+          - android-release-apk
+          - android-aab
+          - ios-ipa
+
+permissions:
+  contents: read
+
+jobs:
+  android-build:
+    if: github.event.inputs.target == 'all' || github.event.inputs.target == 'android-debug-apk' || github.event.inputs.target == 'android-release-apk' || github.event.inputs.target == 'android-aab'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - name: Bootstrap missing Android files
+        run: |
+          if [ ! -f android/settings.gradle ] && [ ! -f android/settings.gradle.kts ]; then
+            mkdir -p /tmp/cp_tpl
+            flutter create --platforms=android --org "com.crossplatform" --project-name "starter" /tmp/cp_tpl/app
+            cp -rn /tmp/cp_tpl/app/android ./
+            rm -rf /tmp/cp_tpl
+          fi
+      - run: flutter pub get
+      - name: Build Debug APK
+        if: github.event.inputs.target == 'android-debug-apk'
+        run: flutter build apk --debug
+      - name: Build Release APK
+        if: github.event.inputs.target == 'all' || github.event.inputs.target == 'android-release-apk'
+        run: flutter build apk --release
+      - name: Build Play Store AAB
+        if: github.event.inputs.target == 'android-aab'
+        run: flutter build appbundle --release
+      - uses: actions/upload-artifact@v4
+        if: github.event.inputs.target == 'android-debug-apk'
+        with:
+          name: flutter-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: github.event.inputs.target == 'all' || github.event.inputs.target == 'android-release-apk'
+        with:
+          name: flutter-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: github.event.inputs.target == 'android-aab'
+        with:
+          name: flutter-release-aab
+          path: build/app/outputs/bundle/release/app-release.aab
+
+  ios-ipa:
+    if: github.event.inputs.target == 'all' || github.event.inputs.target == 'ios-ipa'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+      - name: Bootstrap missing iOS files
+        run: |
+          if [ ! -d ios/Runner.xcodeproj ]; then
+            mkdir -p /tmp/cp_tpl
+            flutter create --platforms=ios --org "com.crossplatform" --project-name "starter" /tmp/cp_tpl/app
+            cp -rn /tmp/cp_tpl/app/ios ./
+            rm -rf /tmp/cp_tpl
+          fi
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p build/ios/ipa Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r "build/ios/ipa/starter-unsigned.ipa" Payload
+          rm -rf Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flutter-ios-ipa
+          path: build/ios/ipa/*.ipa
